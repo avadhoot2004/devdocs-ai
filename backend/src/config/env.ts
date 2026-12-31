@@ -18,6 +18,33 @@ const envSchema = z.object({
       'FRONTEND_URL must use http:// or https:// protocol',
     )
     .default('http://localhost:5173'),
+  GEMINI_API_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
+  GEMINI_EMBEDDING_MODEL: z
+    .string()
+    .trim()
+    .min(1, 'GEMINI_EMBEDDING_MODEL must not be empty')
+    .default('gemini-embedding-001'),
+  EMBEDDING_DIMENSIONS: z.coerce
+    .number()
+    .int('EMBEDDING_DIMENSIONS must be an integer')
+    .min(1, 'EMBEDDING_DIMENSIONS must be between 1 and 3072')
+    .max(3072, 'EMBEDDING_DIMENSIONS must be between 1 and 3072')
+    .default(768),
+  CHROMA_HOST: z
+    .string()
+    .trim()
+    .min(1, 'CHROMA_HOST must not be empty')
+    .default('localhost'),
+  CHROMA_PORT: z.coerce
+    .number()
+    .int('CHROMA_PORT must be an integer')
+    .min(1, 'CHROMA_PORT must be between 1 and 65535')
+    .max(65535, 'CHROMA_PORT must be between 1 and 65535')
+    .default(8000),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
