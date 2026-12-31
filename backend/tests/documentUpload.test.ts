@@ -1,15 +1,63 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import type { EmbeddingService } from '../src/embeddings/types.js';
 import { UPLOAD_LIMITS } from '../src/ingestion/types.js';
+import { AppError } from '../src/utils/errors.js';
+import type { ChunkVectorInput, StoredChunkRecord, VectorRepository } from '../src/vectorstore/types.js';
 
-const app = createApp({
-  FRONTEND_URL: 'http://localhost:5173',
-  NODE_ENV: 'test',
-});
+function createTestDeps() {
+  const records = new Map<string, StoredChunkRecord>();
 
-describe('POST /api/documents/upload', () => {
-  it('ingests a single TypeScript file and returns metadata with chunks', async () => {
+  const embeddingService: EmbeddingService = {
+    embedDocuments: vi.fn(async (texts: string[]) =>
+      texts.map((_, idx) => [idx + 0.1, idx + 0.2, idx + 0.3]),
+    ),
+    embedQuery: vi.fn(async () => [0.1, 0.2, 0.3]),
+  };
+
+  const vectorRepository: VectorRepository = {
+    initialize: vi.fn(async () => {}),
+    healthCheck: vi.fn(async () => true),
+    addChunks: vi.fn(async (items: ChunkVectorInput[]) => {
+      for (const { chunk } of items) {
+        records.set(chunk.chunkId, {
+          chunkId: chunk.chunkId,
+          documentId: chunk.documentId,
+          filename: chunk.filename,
+          chunkIndex: chunk.chunkIndex,
+          startLine: chunk.startLine,
+          endLine: chunk.endLine,
+          content: chunk.content,
+        });
+      }
+    }),
+    getChunksByDocumentId: vi.fn(async (documentId: string) =>
+      Array.from(records.values())
+        .filter((r) => r.documentId === documentId)
+        .sort((a, b) => a.chunkIndex - b.chunkIndex),
+    ),
+    deleteByDocumentId: vi.fn(async (documentId: string) => {
+      for (const [id, r] of Array.from(records.entries())) {
+        if (r.documentId === documentId) {
+          records.delete(id);
+        }
+      }
+    }),
+    countChunks: vi.fn(async () => records.size),
+  };
+
+  const app = createApp(
+    { FRONTEND_URL: 'http://localhost:5173', NODE_ENV: 'test' },
+    { embeddingService, vectorRepository },
+  );
+
+  return { app, embeddingService, vectorRepository, records };
+}
+
+describe('POST /api/documents/upload (Phase 3 pipeline)', () => {
+  it('ingests, embeds, stores a TypeScript file, and allows retrieving stored chunks', async () => {
+    const { app, embeddingService, vectorRepository } = createTestDeps();
     const tsContent = 'export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n';
 
     const response = await request(app)
@@ -29,7 +77,15 @@ describe('POST /api/documents/upload', () => {
     expect(doc.extension).toBe('.ts');
     expect(doc.totalCharacters).toBe(tsContent.length);
     expect(doc.chunkCount).toBe(1);
-    expect(doc.chunks[0]).toMatchObject({
+    expect(doc.storageStatus).toBe('stored');
+
+    expect(embeddingService.embedDocuments).toHaveBeenCalledWith([tsContent]);
+    expect(vectorRepository.addChunks).toHaveBeenCalledTimes(1);
+
+    const getResp = await request(app).get(`/api/documents/${doc.documentId}/chunks`);
+    expect(getResp.status).toBe(200);
+    expect(getResp.body.chunkCount).toBe(1);
+    expect(getResp.body.chunks[0]).toMatchObject({
       chunkId: `${doc.documentId}:chunk:0`,
       documentId: doc.documentId,
       filename: 'greet.ts',
@@ -41,6 +97,8 @@ describe('POST /api/documents/upload', () => {
   });
 
   it('ingests multiple supported files in a single request', async () => {
+    const { app, vectorRepository } = createTestDeps();
+
     const response = await request(app)
       .post('/api/documents/upload')
       .attach('files', Buffer.from('# Heading\n\nSome docs.\n', 'utf-8'), {
@@ -63,16 +121,50 @@ describe('POST /api/documents/upload', () => {
       'notes.txt',
       'config.js',
     ]);
+    expect(await vectorRepository.countChunks()).toBe(3);
+  });
+
+  it('rolls back already-stored documents if a subsequent write fails during multi-file upload', async () => {
+    const { app, vectorRepository, records } = createTestDeps();
+    const originalAdd = vectorRepository.addChunks;
+    let callCount = 0;
+
+    vectorRepository.addChunks = vi.fn(async (items: ChunkVectorInput[]) => {
+      callCount += 1;
+      if (callCount === 2) {
+        throw new AppError('Simulated ChromaDB failure', 502, 'VECTOR_STORE_ERROR');
+      }
+      await originalAdd(items);
+    });
+
+    const response = await request(app)
+      .post('/api/documents/upload')
+      .attach('files', Buffer.from('first file content', 'utf-8'), {
+        filename: 'first.txt',
+        contentType: 'text/plain',
+      })
+      .attach('files', Buffer.from('second file content', 'utf-8'), {
+        filename: 'second.txt',
+        contentType: 'text/plain',
+      });
+
+    expect(response.status).toBe(502);
+    expect(response.body.code).toBe('VECTOR_STORE_ERROR');
+    expect(vectorRepository.deleteByDocumentId).toHaveBeenCalledTimes(1);
+    expect(records.size).toBe(0);
   });
 
   it('rejects requests with no files', async () => {
+    const { app, embeddingService } = createTestDeps();
     const response = await request(app).post('/api/documents/upload');
 
     expect(response.status).toBe(400);
     expect(response.body.code).toBe('NO_FILES_UPLOADED');
+    expect(embeddingService.embedDocuments).not.toHaveBeenCalled();
   });
 
-  it('rejects unsupported file extensions', async () => {
+  it('rejects unsupported file extensions before calling Gemini', async () => {
+    const { app, embeddingService } = createTestDeps();
     const response = await request(app)
       .post('/api/documents/upload')
       .attach('files', Buffer.from('print("hello")', 'utf-8'), {
@@ -82,9 +174,11 @@ describe('POST /api/documents/upload', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.code).toBe('UNSUPPORTED_FILE_TYPE');
+    expect(embeddingService.embedDocuments).not.toHaveBeenCalled();
   });
 
   it('rejects empty files', async () => {
+    const { app } = createTestDeps();
     const response = await request(app)
       .post('/api/documents/upload')
       .attach('files', Buffer.alloc(0), {
@@ -97,6 +191,7 @@ describe('POST /api/documents/upload', () => {
   });
 
   it('rejects files larger than 2 MB with 413', async () => {
+    const { app } = createTestDeps();
     const oversized = Buffer.alloc(UPLOAD_LIMITS.maxFileSizeBytes + 10, 'x');
 
     const response = await request(app)
@@ -111,6 +206,7 @@ describe('POST /api/documents/upload', () => {
   });
 
   it('rejects binary content disguised as a .txt file', async () => {
+    const { app } = createTestDeps();
     const binaryBuffer = Buffer.from([0x00, 0xff, 0xfe, 0x01, 0x02]);
 
     const response = await request(app)

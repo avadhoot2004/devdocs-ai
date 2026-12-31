@@ -9,6 +9,11 @@ describe('parseEnv', () => {
       PORT: 3001,
       NODE_ENV: 'development',
       FRONTEND_URL: 'http://localhost:5173',
+      GEMINI_API_KEY: undefined,
+      GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
+      EMBEDDING_DIMENSIONS: 768,
+      CHROMA_HOST: 'localhost',
+      CHROMA_PORT: 8000,
     });
   });
 
@@ -17,12 +22,22 @@ describe('parseEnv', () => {
       PORT: '4000',
       NODE_ENV: 'production',
       FRONTEND_URL: 'https://devdocs.example.com',
+      GEMINI_API_KEY: 'test-key-value',
+      GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
+      EMBEDDING_DIMENSIONS: '1536',
+      CHROMA_HOST: 'chromadb',
+      CHROMA_PORT: '8001',
     });
 
     expect(config).toEqual({
       PORT: 4000,
       NODE_ENV: 'production',
       FRONTEND_URL: 'https://devdocs.example.com',
+      GEMINI_API_KEY: 'test-key-value',
+      GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
+      EMBEDDING_DIMENSIONS: 1536,
+      CHROMA_HOST: 'chromadb',
+      CHROMA_PORT: 8001,
     });
   });
 
@@ -38,6 +53,15 @@ describe('parseEnv', () => {
   it('throws a meaningful error when FRONTEND_URL is not a valid URL', () => {
     expect(() => parseEnv({ FRONTEND_URL: 'localhost:5173' })).toThrow(
       /Invalid environment configuration:.*FRONTEND_URL/,
+    );
+  });
+
+  it('throws meaningful errors for invalid EMBEDDING_DIMENSIONS or CHROMA_PORT', () => {
+    expect(() => parseEnv({ EMBEDDING_DIMENSIONS: '4096' })).toThrow(
+      /Invalid environment configuration:.*EMBEDDING_DIMENSIONS/,
+    );
+    expect(() => parseEnv({ CHROMA_PORT: '0' })).toThrow(
+      /Invalid environment configuration:.*CHROMA_PORT/,
     );
   });
 });
