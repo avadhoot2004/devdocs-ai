@@ -8,14 +8,16 @@ DevDocs AI is a full-stack TypeScript web application that lets developers uploa
 
 - **Node.js** 20+ (verified on `v22.20.0`)
 - **npm** 10+ (verified on `10.9.3`)
+- **Docker** & **Docker Compose** (for running persistent ChromaDB locally)
 - **Git**
+- **Google Gemini API key** (for generating vector embeddings)
 
 ## Objectives
 
 1. **Retrieval-Augmented Generation (RAG)** over uploaded code and docs.
 2. **Google Gemini API** integration for answer generation.
-3. **Gemini Embedding API** integration for vector embeddings.
-4. **ChromaDB** for vector storage and semantic retrieval.
+3. **Gemini Embedding API** integration (`@google/genai`, `gemini-embedding-001`, 768 dims).
+4. **ChromaDB** for persistent vector storage and semantic retrieval.
 5. **Custom MCP Server** (official MCP TypeScript SDK) exposing a `search_docs` tool that reuses the same retrieval service as the REST API.
 6. **MCP-compatible client integration** demonstrating real tool discovery and invocation.
 
@@ -24,9 +26,9 @@ DevDocs AI is a full-stack TypeScript web application that lets developers uploa
 | Layer | Technologies |
 | --- | --- |
 | Frontend | React, Vite, TypeScript, Tailwind CSS v4 |
-| Backend | Node.js, Express.js v5, TypeScript, Zod |
-| AI / Embeddings | Google Gemini API, Gemini Embedding API *(planned Phase 3–4)* |
-| Vector Store | ChromaDB *(planned Phase 3)* |
+| Backend | Node.js, Express.js v5, TypeScript, Zod, Multer |
+| AI / Embeddings | `@google/genai`, `gemini-embedding-001` (768-dim, L2-normalized) |
+| Vector Store | ChromaDB (`chromadb` v3 TypeScript client, Docker Compose) |
 | MCP | Official MCP TypeScript SDK *(planned Phase 6)* |
 | Testing | Vitest, Supertest, React Testing Library, jsdom |
 
@@ -46,6 +48,27 @@ cd ../frontend
 npm install
 ```
 
+## Docker & ChromaDB Setup
+
+ChromaDB runs via [docker-compose.yml](docker-compose.yml) using a pinned image (`chromadb/chroma:1.0.15`) and a named Docker volume (`devdocs-chroma-data`) so vectors survive container restarts:
+
+```powershell
+# Start ChromaDB in the background
+docker compose up -d
+
+# Check container status and health
+docker compose ps
+
+# Verify ChromaDB heartbeat
+curl http://localhost:8000/api/v2/heartbeat
+
+# Stop ChromaDB (preserves stored vectors in volume)
+docker compose down
+
+# Stop and DELETE all stored vectors (destructive)
+docker compose down -v
+```
+
 ## Environment Configuration
 
 Copy the example environment files and adjust as needed (never commit `.env` files):
@@ -62,6 +85,11 @@ copy frontend\.env.example frontend\.env
 | `PORT` | `3001` | HTTP port for the Express server (1–65535) |
 | `NODE_ENV` | `development` | `development`, `production`, or `test` |
 | `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS origin for the frontend |
+| `GEMINI_API_KEY` | *(required for embeddings)* | Google AI Studio API key (never expose to frontend) |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Gemini embedding model ID |
+| `EMBEDDING_DIMENSIONS` | `768` | Output vector dimension (1–3072) |
+| `CHROMA_HOST` | `localhost` | ChromaDB server hostname |
+| `CHROMA_PORT` | `8000` | ChromaDB server port |
 
 ### Frontend (`frontend/.env`)
 
@@ -69,15 +97,26 @@ copy frontend\.env.example frontend\.env
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `http://localhost:3001` | Base URL of the backend API |
 
+## Inspecting Stored Records
+
+After uploading a document via `POST /api/documents/upload`, note the returned `documentId` and retrieve its stored chunks from ChromaDB:
+
+```powershell
+curl http://localhost:3001/api/documents/<documentId>/chunks
+```
+
 ## Development
 
 Run both servers in separate terminals from the repo root (or inside `backend/` / `frontend/`):
 
 ```powershell
-# Terminal 1 — Backend (http://localhost:3001)
+# Terminal 1 — ChromaDB
+docker compose up -d
+
+# Terminal 2 — Backend (http://localhost:3001)
 npm run dev:backend
 
-# Terminal 2 — Frontend (http://localhost:5173)
+# Terminal 3 — Frontend (http://localhost:5173)
 npm run dev:frontend
 ```
 
@@ -106,8 +145,8 @@ npm start
 
 - [x] **Phase 0**: Git initialization and project documentation
 - [x] **Phase 1**: TypeScript setup and infrastructure
-- [ ] **Phase 2**: Document ingestion and chunking
-- [ ] **Phase 3**: Embeddings and ChromaDB integration
+- [x] **Phase 2**: Document ingestion and chunking
+- [x] **Phase 3**: Embeddings and ChromaDB integration
 - [ ] **Phase 4**: Semantic retrieval and RAG implementation
 - [ ] **Phase 5**: React frontend and integration
 - [ ] **Phase 6**: MCP server and client integration
@@ -115,12 +154,13 @@ npm start
 
 ## Documentation
 
-- [Initial Architecture](docs/architecture.md)
+- [Architecture Overview](docs/architecture.md)
 
 ## Security Principles
 
 - Never commit `.env` files, API keys, or credentials.
 - Never expose Gemini credentials to the frontend.
+- Redact API keys from upstream error messages.
 - Validate uploaded file types, file sizes, and MCP tool inputs.
 - Avoid arbitrary filesystem access and sanitize error responses.
 
@@ -136,3 +176,7 @@ Target: **20–25 meaningful conventional commits**.
 | 4 | `chore: scaffold React Vite TypeScript frontend with Tailwind CSS` | Phase 1 |
 | 5 | `test: add frontend rendering and health status tests` | Phase 1 |
 | 6 | `docs: add root scripts and Phase 1 setup guide` | Phase 1 |
+| 7 | `chore: add multer dependency for in-memory file uploads` | Phase 2 |
+| 8 | `feat: add file validation, text extraction, and line-aware chunker` | Phase 2 |
+| 9 | `feat: add document ingestion service and upload endpoint` | Phase 2 |
+| 10 | `test: add Phase 2 ingestion and upload API tests` | Phase 2 |
