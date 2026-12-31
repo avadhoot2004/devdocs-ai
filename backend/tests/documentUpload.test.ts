@@ -37,6 +37,7 @@ function createTestDeps() {
         .filter((r) => r.documentId === documentId)
         .sort((a, b) => a.chunkIndex - b.chunkIndex),
     ),
+    searchSimilar: vi.fn(async () => []),
     deleteByDocumentId: vi.fn(async (documentId: string) => {
       for (const [id, r] of Array.from(records.entries())) {
         if (r.documentId === documentId) {

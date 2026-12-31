@@ -21,6 +21,11 @@ export interface StoredChunkRecord extends StoredChunkMetadata {
   content: string;
 }
 
+export interface SimilarChunkRecord extends StoredChunkRecord {
+  distance: number;
+  similarity: number;
+}
+
 export interface ChunkVectorInput {
   chunk: DocumentChunk;
   embedding: number[];
@@ -31,6 +36,7 @@ export interface VectorRepository {
   healthCheck(): Promise<boolean>;
   addChunks(records: ChunkVectorInput[]): Promise<void>;
   getChunksByDocumentId(documentId: string): Promise<StoredChunkRecord[]>;
+  searchSimilar(queryEmbedding: number[], topK: number): Promise<SimilarChunkRecord[]>;
   deleteByDocumentId(documentId: string): Promise<void>;
   countChunks(): Promise<number>;
 }

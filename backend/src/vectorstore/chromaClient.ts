@@ -17,6 +17,16 @@ export interface ChromaCollectionLike {
     documents: Array<string | null>;
     metadatas: Array<Record<string, string | number | boolean | null> | null>;
   }>;
+  query(params: {
+    queryEmbeddings: number[][];
+    nResults?: number;
+    include?: Array<'documents' | 'metadatas' | 'distances'>;
+  }): Promise<{
+    ids: string[][];
+    documents: Array<Array<string | null>>;
+    metadatas: Array<Array<Record<string, string | number | boolean | null> | null>>;
+    distances: Array<Array<number | null>>;
+  }>;
   delete(params: { where?: Record<string, string | number | boolean> }): Promise<void>;
   count(): Promise<number>;
 }

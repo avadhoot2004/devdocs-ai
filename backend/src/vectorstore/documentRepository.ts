@@ -2,9 +2,56 @@ import { AppError } from '../utils/errors.js';
 import type { ChromaConnectionManager } from './chromaClient.js';
 import type {
   ChunkVectorInput,
+  SimilarChunkRecord,
   StoredChunkRecord,
   VectorRepository,
 } from './types.js';
+
+type RawChromaMetadata = Record<string, string | number | boolean | null> | null | undefined;
+
+function mapToStoredChunkRecord(
+  chunkId: string | undefined,
+  content: string | null | undefined,
+  metadata: RawChromaMetadata,
+  fallbackIndex: number,
+  fallbackDocumentId = '',
+): StoredChunkRecord | null {
+  if (!chunkId || typeof content !== 'string' || !metadata) {
+    return null;
+  }
+
+  return {
+    chunkId,
+    documentId: String(metadata.documentId ?? fallbackDocumentId),
+    filename: String(metadata.filename ?? ''),
+    chunkIndex: Number(metadata.chunkIndex ?? fallbackIndex),
+    startLine: Number(metadata.startLine ?? 1),
+    endLine: Number(metadata.endLine ?? 1),
+    content,
+  };
+}
+
+function validateQueryEmbedding(queryEmbedding: number[]): void {
+  if (!Array.isArray(queryEmbedding) || queryEmbedding.length === 0) {
+    throw new AppError('queryEmbedding must be a non-empty array of numbers', 400, 'INVALID_EMBEDDING');
+  }
+
+  for (const value of queryEmbedding) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new AppError(
+        'queryEmbedding must contain only finite numeric values',
+        400,
+        'INVALID_EMBEDDING',
+      );
+    }
+  }
+}
+
+function validateTopK(topK: number): void {
+  if (!Number.isInteger(topK) || topK < 1) {
+    throw new AppError('topK must be a positive integer', 400, 'INVALID_TOP_K');
+  }
+}
 
 export class ChromaDocumentRepository implements VectorRepository {
   private readonly connection: ChromaConnectionManager;
@@ -92,26 +139,80 @@ export class ChromaDocumentRepository implements VectorRepository {
 
     const records: StoredChunkRecord[] = [];
     for (let i = 0; i < result.ids.length; i += 1) {
-      const chunkId = result.ids[i];
-      const content = result.documents[i];
-      const metadata = result.metadatas[i];
-
-      if (!chunkId || typeof content !== 'string' || !metadata) {
-        continue;
+      const record = mapToStoredChunkRecord(
+        result.ids[i],
+        result.documents[i],
+        result.metadatas[i],
+        i,
+        documentId,
+      );
+      if (record) {
+        records.push(record);
       }
-
-      records.push({
-        chunkId,
-        documentId: String(metadata.documentId ?? documentId),
-        filename: String(metadata.filename ?? ''),
-        chunkIndex: Number(metadata.chunkIndex ?? i),
-        startLine: Number(metadata.startLine ?? 1),
-        endLine: Number(metadata.endLine ?? 1),
-        content,
-      });
     }
 
     records.sort((a, b) => a.chunkIndex - b.chunkIndex);
+    return records;
+  }
+
+  async searchSimilar(queryEmbedding: number[], topK: number): Promise<SimilarChunkRecord[]> {
+    validateQueryEmbedding(queryEmbedding);
+    validateTopK(topK);
+
+    const collection = await this.connection.getCollection();
+
+    let totalChunks: number;
+    try {
+      totalChunks = await collection.count();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Unknown ChromaDB count error';
+      throw new AppError(`Failed to count chunks in ChromaDB: ${detail}`, 502, 'VECTOR_STORE_ERROR');
+    }
+
+    if (totalChunks === 0) {
+      return [];
+    }
+
+    const nResults = Math.min(topK, totalChunks);
+
+    let result;
+    try {
+      result = await collection.query({
+        queryEmbeddings: [queryEmbedding],
+        nResults,
+        include: ['documents', 'metadatas', 'distances'],
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Unknown ChromaDB query error';
+      throw new AppError(`Failed to search similar chunks in ChromaDB: ${detail}`, 502, 'VECTOR_STORE_ERROR');
+    }
+
+    const ids = result.ids[0] ?? [];
+    const documents = result.documents[0] ?? [];
+    const metadatas = result.metadatas[0] ?? [];
+    const distances = result.distances[0] ?? [];
+
+    const records: SimilarChunkRecord[] = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      const distance = distances[i];
+      if (typeof distance !== 'number' || !Number.isFinite(distance)) {
+        continue;
+      }
+
+      const base = mapToStoredChunkRecord(ids[i], documents[i], metadatas[i], i);
+      if (!base) {
+        continue;
+      }
+
+      // ChromaDB cosine distance is in [0, 2]; similarity = 1 - distance preserves [-1, 1].
+      records.push({
+        ...base,
+        distance,
+        similarity: 1 - distance,
+      });
+    }
+
+    records.sort((a, b) => b.similarity - a.similarity);
     return records;
   }
 

@@ -42,6 +42,25 @@ function createFakeChroma() {
 
       return { ids, documents, metadatas };
     }),
+    query: vi.fn(async ({ queryEmbeddings, nResults = store.size }) => {
+      const query = queryEmbeddings[0] ?? [];
+      const scored = Array.from(store.entries()).map(([id, entry]) => {
+        const dot = entry.embedding.reduce((sum, val, idx) => sum + val * (query[idx] ?? 0), 0);
+        const normA = Math.sqrt(entry.embedding.reduce((sum, val) => sum + val * val, 0));
+        const normB = Math.sqrt(query.reduce((sum, val) => sum + val * val, 0));
+        const cosineSim = normA === 0 || normB === 0 ? 0 : dot / (normA * normB);
+        const distance = 1 - cosineSim;
+        return { id, entry, distance };
+      });
+
+      const limited = scored.slice(0, nResults);
+      return {
+        ids: [limited.map((item) => item.id)],
+        documents: [limited.map((item) => item.entry.document)],
+        metadatas: [limited.map((item) => item.entry.metadata)],
+        distances: [limited.map((item) => item.distance)],
+      };
+    }),
     delete: vi.fn(async ({ where }) => {
       for (const [id, entry] of Array.from(store.entries())) {
         if (where && Object.entries(where).every(([k, v]) => entry.metadata[k] === v)) {
@@ -183,5 +202,180 @@ describe('ChromaDocumentRepository', () => {
 
     vi.mocked(client.heartbeat).mockRejectedValueOnce(new Error('connection refused'));
     expect(await repo.healthCheck()).toBe(false);
+  });
+
+  describe('searchSimilar', () => {
+    it('forwards query embedding, maps all metadata, converts cosine distance to similarity, and orders descending', async () => {
+      const { client, collection } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      await repo.addChunks([
+        {
+          chunk: {
+            chunkId: 'doc-1:chunk:0',
+            documentId: 'doc-1',
+            filename: 'low.ts',
+            chunkIndex: 0,
+            content: 'orthogonal content',
+            startLine: 1,
+            endLine: 5,
+          },
+          embedding: [0, 1],
+        },
+        {
+          chunk: {
+            chunkId: 'doc-2:chunk:2',
+            documentId: 'doc-2',
+            filename: 'high.md',
+            chunkIndex: 2,
+            content: 'exact match content',
+            startLine: 15,
+            endLine: 25,
+          },
+          embedding: [1, 0],
+        },
+        {
+          chunk: {
+            chunkId: 'doc-3:chunk:1',
+            documentId: 'doc-3',
+            filename: 'opp.txt',
+            chunkIndex: 1,
+            content: 'opposite content',
+            startLine: 3,
+            endLine: 4,
+          },
+          embedding: [-1, 0],
+        },
+      ]);
+
+      const results = await repo.searchSimilar([1, 0], 3);
+
+      expect(collection.query).toHaveBeenCalledWith({
+        queryEmbeddings: [[1, 0]],
+        nResults: 3,
+        include: ['documents', 'metadatas', 'distances'],
+      });
+
+      expect(results).toHaveLength(3);
+      expect(results[0]).toMatchObject({
+        chunkId: 'doc-2:chunk:2',
+        documentId: 'doc-2',
+        filename: 'high.md',
+        chunkIndex: 2,
+        startLine: 15,
+        endLine: 25,
+        content: 'exact match content',
+      });
+      expect(results[0]!.distance).toBeCloseTo(0);
+      expect(results[0]!.similarity).toBeCloseTo(1);
+
+      expect(results[1]!.chunkId).toBe('doc-1:chunk:0');
+      expect(results[1]!.distance).toBeCloseTo(1);
+      expect(results[1]!.similarity).toBeCloseTo(0);
+
+      // Opposite vector preserves the negative cosine similarity range [-1, 1].
+      expect(results[2]!.chunkId).toBe('doc-3:chunk:1');
+      expect(results[2]!.distance).toBeCloseTo(2);
+      expect(results[2]!.similarity).toBeCloseTo(-1);
+    });
+
+    it('returns an empty array without querying when the collection is empty', async () => {
+      const { client, collection } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      const results = await repo.searchSimilar([1, 0, 0], 5);
+
+      expect(results).toEqual([]);
+      expect(collection.query).not.toHaveBeenCalled();
+    });
+
+    it('clamps nResults to the collection size when fewer chunks exist than topK', async () => {
+      const { client, collection } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      await repo.addChunks([
+        {
+          chunk: {
+            chunkId: 'doc-1:chunk:0',
+            documentId: 'doc-1',
+            filename: 'only.ts',
+            chunkIndex: 0,
+            content: 'only chunk',
+            startLine: 1,
+            endLine: 2,
+          },
+          embedding: [1, 0],
+        },
+      ]);
+
+      const results = await repo.searchSimilar([1, 0], 10);
+
+      expect(collection.query).toHaveBeenCalledWith({
+        queryEmbeddings: [[1, 0]],
+        nResults: 1,
+        include: ['documents', 'metadatas', 'distances'],
+      });
+      expect(results).toHaveLength(1);
+    });
+
+    it('rejects empty or non-finite query embeddings', async () => {
+      const { client, collection } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      await expect(repo.searchSimilar([], 3)).rejects.toThrow(/non-empty array/i);
+      await expect(repo.searchSimilar([1, Number.NaN], 3)).rejects.toThrow(/finite numeric/i);
+      await expect(repo.searchSimilar([Number.POSITIVE_INFINITY, 0], 3)).rejects.toThrow(
+        /finite numeric/i,
+      );
+      expect(collection.query).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid topK values', async () => {
+      const { client, collection } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      await expect(repo.searchSimilar([1, 0], 0)).rejects.toThrow(/positive integer/i);
+      await expect(repo.searchSimilar([1, 0], -2)).rejects.toThrow(/positive integer/i);
+      await expect(repo.searchSimilar([1, 0], 1.5)).rejects.toThrow(/positive integer/i);
+      expect(collection.query).not.toHaveBeenCalled();
+    });
+
+    it('wraps ChromaDB query failures in an AppError', async () => {
+      const { client, collection } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      await repo.addChunks([
+        {
+          chunk: {
+            chunkId: 'doc-1:chunk:0',
+            documentId: 'doc-1',
+            filename: 'a.ts',
+            chunkIndex: 0,
+            content: 'hello',
+            startLine: 1,
+            endLine: 1,
+          },
+          embedding: [1, 0],
+        },
+      ]);
+
+      vi.mocked(collection.query).mockRejectedValueOnce(new Error('query timeout'));
+
+      await expect(repo.searchSimilar([1, 0], 1)).rejects.toThrow(
+        /Failed to search similar chunks in ChromaDB: query timeout/,
+      );
+    });
   });
 });
