@@ -1,7 +1,10 @@
 import { Router, type RequestHandler } from 'express';
 import multer, { MulterError } from 'multer';
 import { UPLOAD_LIMITS, type UploadedFileInput } from '../ingestion/types.js';
-import { ingestDocuments } from '../services/documentIngestion.service.js';
+import {
+  ingestAndStoreDocuments,
+  type IngestionPipelineDependencies,
+} from '../services/documentIngestion.service.js';
 import { AppError } from '../utils/errors.js';
 
 const upload = multer({
@@ -50,31 +53,55 @@ const handleUploadMiddleware: RequestHandler = (req, res, next) => {
   });
 };
 
-export const documentRouter = Router();
+export function createDocumentRouter(deps: IngestionPipelineDependencies): Router {
+  const router = Router();
 
-documentRouter.post('/upload', handleUploadMiddleware, (req, res) => {
-  const uploadedFiles = req.files;
+  router.post('/upload', handleUploadMiddleware, async (req, res) => {
+    const uploadedFiles = req.files;
 
-  if (!Array.isArray(uploadedFiles) || uploadedFiles.length === 0) {
-    throw new AppError(
-      'No files were uploaded. Please send at least one file in the "files" field.',
-      400,
-      'NO_FILES_UPLOADED',
-    );
-  }
+    if (!Array.isArray(uploadedFiles) || uploadedFiles.length === 0) {
+      throw new AppError(
+        'No files were uploaded. Please send at least one file in the "files" field.',
+        400,
+        'NO_FILES_UPLOADED',
+      );
+    }
 
-  const inputs: UploadedFileInput[] = uploadedFiles.map((file) => ({
-    originalName: file.originalname,
-    mimeType: file.mimetype,
-    size: file.size,
-    buffer: file.buffer,
-  }));
+    const inputs: UploadedFileInput[] = uploadedFiles.map((file) => ({
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      size: file.size,
+      buffer: file.buffer,
+    }));
 
-  const documents = ingestDocuments(inputs);
+    const documents = await ingestAndStoreDocuments(inputs, deps);
 
-  res.status(201).json({
-    status: 'ok',
-    count: documents.length,
-    documents,
+    res.status(201).json({
+      status: 'ok',
+      count: documents.length,
+      documents,
+    });
   });
-});
+
+  router.get('/:documentId/chunks', async (req, res) => {
+    const documentId = req.params.documentId ?? '';
+    const chunks = await deps.vectorRepository.getChunksByDocumentId(documentId);
+
+    if (chunks.length === 0) {
+      throw new AppError(
+        `No stored chunks found for document "${documentId}"`,
+        404,
+        'DOCUMENT_NOT_FOUND',
+      );
+    }
+
+    res.status(200).json({
+      status: 'ok',
+      documentId,
+      chunkCount: chunks.length,
+      chunks,
+    });
+  });
+
+  return router;
+}
