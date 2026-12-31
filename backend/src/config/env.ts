@@ -23,6 +23,11 @@ const envSchema = z.object({
     .trim()
     .optional()
     .transform((value) => (value && value.length > 0 ? value : undefined)),
+  GEMINI_MODEL: z
+    .string()
+    .trim()
+    .min(1, 'GEMINI_MODEL must not be empty')
+    .default('gemini-3.8-flash'),
   GEMINI_EMBEDDING_MODEL: z
     .string()
     .trim()
