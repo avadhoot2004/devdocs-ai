@@ -6,10 +6,13 @@ import { useDocuments } from '../hooks/useDocuments.ts';
 export function DocumentsPage() {
   const {
     documents,
+    isLoadingDocuments,
+    loadError,
     isUploading,
     uploadError,
     uploadSuccess,
     chunkState,
+    refreshDocuments,
     upload,
     inspectDocument,
     closeChunkViewer,
@@ -23,8 +26,7 @@ export function DocumentsPage() {
           Documents
         </h2>
         <p className="text-sm text-slate-400">
-          Upload and manage your project documentation. Showing documents uploaded in this browser
-          session.
+          Upload and manage your project documentation stored in ChromaDB.
         </p>
       </header>
 
@@ -39,6 +41,9 @@ export function DocumentsPage() {
       <DocumentList
         documents={documents}
         activeDocumentId={chunkState.documentId}
+        isLoading={isLoadingDocuments}
+        error={loadError}
+        onRetry={() => void refreshDocuments()}
         onInspect={(doc) => void inspectDocument(doc)}
       />
 

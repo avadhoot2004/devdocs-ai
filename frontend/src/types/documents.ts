@@ -24,6 +24,18 @@ export interface UploadResponse {
   documents: UploadedDocument[];
 }
 
+export interface DocumentSummary {
+  documentId: string;
+  filename: string;
+  chunkCount: number;
+}
+
+export interface DocumentListResponse {
+  status: 'ok';
+  count: number;
+  documents: DocumentSummary[];
+}
+
 export interface StoredChunksResponse {
   status: 'ok';
   documentId: string;

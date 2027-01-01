@@ -1,5 +1,15 @@
-import type { StoredChunksResponse, UploadResponse } from '../types/documents.ts';
+import type {
+  DocumentListResponse,
+  StoredChunksResponse,
+  UploadResponse,
+} from '../types/documents.ts';
 import { ApiError, requestJson } from './api.ts';
+
+export async function listDocuments(): Promise<DocumentListResponse> {
+  return requestJson<DocumentListResponse>('/api/documents', {
+    method: 'GET',
+  });
+}
 
 export async function uploadDocuments(files: File[]): Promise<UploadResponse> {
   if (files.length === 0) {

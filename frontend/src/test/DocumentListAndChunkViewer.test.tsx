@@ -2,22 +2,39 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChunkViewer } from '../components/documents/ChunkViewer.tsx';
 import { DocumentList } from '../components/documents/DocumentList.tsx';
-import type { UploadedDocument } from '../types/documents.ts';
+import type { DocumentSummary } from '../types/documents.ts';
 
-const sampleDoc: UploadedDocument = {
+const sampleDoc: DocumentSummary = {
   documentId: 'doc-1',
   filename: 'auth-middleware.ts',
-  extension: '.ts',
-  totalCharacters: 1420,
   chunkCount: 2,
-  chunks: [],
-  storageStatus: 'stored',
 };
 
 describe('DocumentList', () => {
-  it('renders an empty state when no documents have been uploaded', () => {
+  it('renders loading and error states cleanly', () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(
+      <DocumentList documents={[]} activeDocumentId={null} isLoading onInspect={vi.fn()} />,
+    );
+    expect(screen.getByText('Loading indexed documents...')).toBeInTheDocument();
+
+    rerender(
+      <DocumentList
+        documents={[]}
+        activeDocumentId={null}
+        error="ChromaDB unavailable"
+        onRetry={onRetry}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('ChromaDB unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders an empty state when no documents are indexed', () => {
     render(<DocumentList documents={[]} activeDocumentId={null} onInspect={vi.fn()} />);
-    expect(screen.getByText('No documents uploaded in this session')).toBeInTheDocument();
+    expect(screen.getByText('No documents indexed yet')).toBeInTheDocument();
   });
 
   it('renders document metadata and invokes onInspect when clicked', () => {
@@ -29,7 +46,6 @@ describe('DocumentList', () => {
     expect(screen.getByText('auth-middleware.ts')).toBeInTheDocument();
     expect(screen.getByText('.ts')).toBeInTheDocument();
     expect(screen.getByText('stored')).toBeInTheDocument();
-    expect(screen.getByText(/1,420 chars/)).toBeInTheDocument();
     expect(screen.getByText(/2 chunks/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Inspect Chunks' }));

@@ -1,10 +1,11 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDocuments } from '../hooks/useDocuments.ts';
 import * as documentsApi from '../services/documents.api.ts';
-import type { UploadedDocument } from '../types/documents.ts';
+import type { DocumentSummary, UploadedDocument } from '../types/documents.ts';
 
 vi.mock('../services/documents.api.ts', () => ({
+  listDocuments: vi.fn(),
   uploadDocuments: vi.fn(),
   getDocumentChunks: vi.fn(),
 }));
@@ -29,22 +30,80 @@ const sampleDoc: UploadedDocument = {
   storageStatus: 'stored',
 };
 
+const sampleSummary: DocumentSummary = {
+  documentId: 'doc-1',
+  filename: 'server.ts',
+  chunkCount: 1,
+};
+
 describe('useDocuments', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(documentsApi.listDocuments).mockResolvedValue({
+      status: 'ok',
+      count: 0,
+      documents: [],
+    });
   });
 
-  it('starts with an empty document list and idle states', () => {
+  it('hydrates an empty document list on initial load', async () => {
     const { result } = renderHook(() => useDocuments());
 
+    await waitFor(() => {
+      expect(result.current.isLoadingDocuments).toBe(false);
+    });
+
+    expect(documentsApi.listDocuments).toHaveBeenCalledTimes(1);
     expect(result.current.documents).toEqual([]);
+    expect(result.current.loadError).toBeNull();
     expect(result.current.isUploading).toBe(false);
     expect(result.current.uploadError).toBeNull();
     expect(result.current.uploadSuccess).toBeNull();
     expect(result.current.chunkState.documentId).toBeNull();
   });
 
-  it('appends uploaded documents and sets success feedback on upload', async () => {
+  it('hydrates persisted documents from backend and preserves them across remounts', async () => {
+    vi.mocked(documentsApi.listDocuments).mockResolvedValue({
+      status: 'ok',
+      count: 1,
+      documents: [sampleSummary],
+    });
+
+    const first = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(first.result.current.isLoadingDocuments).toBe(false);
+    });
+    expect(first.result.current.documents).toEqual([sampleSummary]);
+    first.unmount();
+
+    const remounted = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(remounted.result.current.isLoadingDocuments).toBe(false);
+    });
+    expect(remounted.result.current.documents).toEqual([sampleSummary]);
+    expect(documentsApi.listDocuments).toHaveBeenCalledTimes(2);
+  });
+
+  it('records loadError when initial document fetch fails', async () => {
+    vi.mocked(documentsApi.listDocuments).mockRejectedValueOnce(
+      new Error('Failed to reach backend'),
+    );
+
+    const { result } = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(result.current.isLoadingDocuments).toBe(false);
+    });
+
+    expect(result.current.documents).toEqual([]);
+    expect(result.current.loadError).toBe('Failed to reach backend');
+  });
+
+  it('prepends newly uploaded documents without duplicating and sets success feedback', async () => {
+    vi.mocked(documentsApi.listDocuments).mockResolvedValueOnce({
+      status: 'ok',
+      count: 1,
+      documents: [{ documentId: 'existing-1', filename: 'errors.ts', chunkCount: 2 }],
+    });
     vi.mocked(documentsApi.uploadDocuments).mockResolvedValueOnce({
       status: 'ok',
       count: 1,
@@ -52,6 +111,10 @@ describe('useDocuments', () => {
     });
 
     const { result } = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(result.current.isLoadingDocuments).toBe(false);
+    });
+
     const file = new File(['export const ready = true;'], 'server.ts', { type: 'text/plain' });
 
     let ok = false;
@@ -60,7 +123,10 @@ describe('useDocuments', () => {
     });
 
     expect(ok).toBe(true);
-    expect(result.current.documents).toEqual([sampleDoc]);
+    expect(result.current.documents).toEqual([
+      sampleSummary,
+      { documentId: 'existing-1', filename: 'errors.ts', chunkCount: 2 },
+    ]);
     expect(result.current.uploadSuccess).toBe('Uploaded and indexed 1 document.');
     expect(result.current.uploadError).toBeNull();
     expect(result.current.isUploading).toBe(false);
@@ -72,6 +138,10 @@ describe('useDocuments', () => {
     );
 
     const { result } = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(result.current.isLoadingDocuments).toBe(false);
+    });
+
     const file = new File(['test'], 'a.ts', { type: 'text/plain' });
 
     let ok = true;
@@ -94,6 +164,9 @@ describe('useDocuments', () => {
     });
 
     const { result } = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(result.current.isLoadingDocuments).toBe(false);
+    });
 
     await act(async () => {
       await result.current.inspectDocument({ documentId: 'doc-1', filename: 'server.ts' });
@@ -112,6 +185,9 @@ describe('useDocuments', () => {
     );
 
     const { result } = renderHook(() => useDocuments());
+    await waitFor(() => {
+      expect(result.current.isLoadingDocuments).toBe(false);
+    });
 
     await act(async () => {
       await result.current.inspectDocument({ documentId: 'missing', filename: 'missing.ts' });
