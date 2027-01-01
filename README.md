@@ -18,7 +18,7 @@ DevDocs AI is a full-stack TypeScript web application that lets developers uploa
 2. **Google Gemini API** integration for answer generation.
 3. **Gemini Embedding API** integration (`@google/genai`, `gemini-embedding-001`, 768 dims).
 4. **ChromaDB** for persistent vector storage and semantic retrieval.
-5. **Custom MCP Server** (official MCP TypeScript SDK) exposing a `search_docs` tool that reuses the same retrieval service as the REST API.
+5. **Custom MCP Server** (official MCP TypeScript SDK v2) exposing `search_documents`, `ask_documents`, and `get_document_chunks` over `stdio` by reusing the same services as the REST API.
 6. **MCP-compatible client integration** demonstrating real tool discovery and invocation.
 
 ## Technology Stack
@@ -26,10 +26,10 @@ DevDocs AI is a full-stack TypeScript web application that lets developers uploa
 | Layer | Technologies |
 | --- | --- |
 | Frontend | React, Vite, TypeScript, Tailwind CSS v4 |
-| Backend | Node.js, Express.js v5, TypeScript, Zod, Multer |
+| Backend | Node.js, Express.js v5, TypeScript, Zod v4 (with `zod/v3` compat for existing routes), Multer |
 | AI / Embeddings | `@google/genai`, `gemini-embedding-001` (768-dim, L2-normalized) |
 | Vector Store | ChromaDB (`chromadb` v3 TypeScript client, Docker Compose) |
-| MCP | Official MCP TypeScript SDK *(planned Phase 6)* |
+| MCP | `@modelcontextprotocol/server` v2.6.0 & `@modelcontextprotocol/client` v2.6.0 (`stdio` transport) |
 | Testing | Vitest, Supertest, React Testing Library, jsdom |
 
 > No Python application code is used in this project.
@@ -85,7 +85,9 @@ copy frontend\.env.example frontend\.env
 | `PORT` | `3001` | HTTP port for the Express server (1–65535) |
 | `NODE_ENV` | `development` | `development`, `production`, or `test` |
 | `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS origin for the frontend |
-| `GEMINI_API_KEY` | *(required for embeddings)* | Google AI Studio API key (never expose to frontend) |
+| `GEMINI_API_KEY` | *(required for embeddings/chat)* | Google AI Studio API key (never expose to frontend) |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used for grounded RAG answers |
+| `GEMINI_TIMEOUT_MS` | `60000` | Request timeout for Gemini generation calls (returns `504 LLM_TIMEOUT`) |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Gemini embedding model ID |
 | `EMBEDDING_DIMENSIONS` | `768` | Output vector dimension (1–3072) |
 | `CHROMA_HOST` | `localhost` | ChromaDB server hostname |
@@ -141,16 +143,37 @@ cd backend
 npm start
 ```
 
+## MCP Server (stdio)
+
+Build the backend first, then start the standalone MCP server over `stdio` (diagnostics are written exclusively to `stderr`; `stdout` is reserved for MCP JSON-RPC):
+
+```powershell
+npm run build:backend
+npm run mcp:start
+```
+
+The server loads `backend/.env` relative to the compiled module path (without overriding host-provided environment variables) and reuses the shared `createCoreServices()` factory with the Express API.
+
+### Exposed MCP Tools
+
+| Tool | Backing Service | Purpose |
+| --- | --- | --- |
+| `search_documents` | `SemanticRetrievalService` | Semantic search returning matching chunks, line ranges, metadata, and similarity scores |
+| `ask_documents` | `DefaultRagService` | Grounded RAG answers with source citations and insufficient-context handling |
+| `get_document_chunks` | `ChromaDocumentRepository` | Ordered chunk retrieval for a specific `documentId` (`DOCUMENT_NOT_FOUND` when absent) |
+
+> **Live QA note (Phase 6E)**: Real stdio communication against ChromaDB and Gemini verified `search_documents`, `get_document_chunks`, and insufficient-context `ask_documents` handling. The grounded `ask_documents` LLM call encountered Gemini's transient upstream `503 UNAVAILABLE` and was verified to return a clean, redacted `[LLM_ERROR]` response.
+
 ## Development Phases
 
 - [x] **Phase 0**: Git initialization and project documentation
 - [x] **Phase 1**: TypeScript setup and infrastructure
 - [x] **Phase 2**: Document ingestion and chunking
 - [x] **Phase 3**: Embeddings and ChromaDB integration
-- [ ] **Phase 4**: Semantic retrieval and RAG implementation
-- [ ] **Phase 5**: React frontend and integration
-- [ ] **Phase 6**: MCP server and client integration
-- [ ] **Phase 7**: Testing, experiments and documentation
+- [x] **Phase 4**: Semantic retrieval and RAG implementation
+- [x] **Phase 5**: React frontend and integration
+- [x] **Phase 6**: Custom MCP server, tools, stdio integration harness, and live QA
+- [ ] **Phase 7**: MCP client integration and final documentation
 
 ## Documentation
 
