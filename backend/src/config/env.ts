@@ -28,6 +28,11 @@ const envSchema = z.object({
     .trim()
     .min(1, 'GEMINI_MODEL must not be empty')
     .default('gemini-3.8-flash'),
+  GEMINI_TIMEOUT_MS: z.coerce
+    .number()
+    .int('GEMINI_TIMEOUT_MS must be an integer')
+    .positive('GEMINI_TIMEOUT_MS must be a positive integer')
+    .default(60000),
   GEMINI_EMBEDDING_MODEL: z
     .string()
     .trim()

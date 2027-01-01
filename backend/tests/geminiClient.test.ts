@@ -1,19 +1,28 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GeminiLlmClient } from '../src/llm/geminiClient.js';
 import type { GenerateContentApi } from '../src/llm/types.js';
+import { AppError } from '../src/utils/errors.js';
 
 describe('GeminiLlmClient', () => {
-  it('generates and trims text answer while forwarding prompt and configured model', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('generates and trims text answer while forwarding prompt, model, and abortSignal', async () => {
     const generateContent = vi.fn<GenerateContentApi['generateContent']>().mockResolvedValue({
       text: '  Use parseEnv() in backend/src/config/env.ts.  ',
     });
 
-    const client = new GeminiLlmClient({ model: 'gemini-2.5-flash' }, { generateContent });
+    const client = new GeminiLlmClient({ model: 'gemini-3.8-flash' }, { generateContent });
     const answer = await client.generateAnswer('How is env validation implemented?');
 
     expect(generateContent).toHaveBeenCalledWith({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       contents: 'How is env validation implemented?',
+      config: {
+        abortSignal: expect.any(AbortSignal),
+      },
     });
     expect(answer).toBe('Use parseEnv() in backend/src/config/env.ts.');
   });
@@ -29,7 +38,88 @@ describe('GeminiLlmClient', () => {
     expect(generateContent).toHaveBeenCalledWith({
       model: 'gemini-3.5-flash',
       contents: 'test prompt',
+      config: {
+        abortSignal: expect.any(AbortSignal),
+      },
     });
+  });
+
+  it('clears timeout timer after successful generation before timeout', async () => {
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const generateContent = vi.fn<GenerateContentApi['generateContent']>().mockResolvedValue({
+      text: 'fast answer',
+    });
+
+    const client = new GeminiLlmClient(
+      { model: 'gemini-3.8-flash', timeoutMs: 5000 },
+      { generateContent },
+    );
+
+    await expect(client.generateAnswer('quick prompt')).resolves.toBe('fast answer');
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears timeout timer after failed generation', async () => {
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const generateContent = vi
+      .fn<GenerateContentApi['generateContent']>()
+      .mockRejectedValue(new Error('upstream error'));
+
+    const client = new GeminiLlmClient(
+      { model: 'gemini-3.8-flash', timeoutMs: 5000 },
+      { generateContent },
+    );
+
+    await expect(client.generateAnswer('prompt')).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'LLM_ERROR',
+    });
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts and throws 504 LLM_TIMEOUT when generation exceeds timeoutMs', async () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+
+    const generateContent = vi.fn<GenerateContentApi['generateContent']>(
+      ({ config }) =>
+        new Promise((_resolve, reject) => {
+          config?.abortSignal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        }),
+    );
+
+    const client = new GeminiLlmClient(
+      { model: 'gemini-3.8-flash', timeoutMs: 250 },
+      { generateContent },
+    );
+
+    const pending = client.generateAnswer('slow prompt');
+    const assertion = expect(pending).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof AppError &&
+        error.statusCode === 504 &&
+        error.code === 'LLM_TIMEOUT' &&
+        error.message === 'Gemini generation timed out. Please try again.'
+      );
+    });
+
+    await vi.advanceTimersByTimeAsync(250);
+    await assertion;
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects non-positive or non-integer timeoutMs in constructor', () => {
+    expect(() => new GeminiLlmClient({ model: 'gemini-3.8-flash', timeoutMs: 0 })).toThrow(
+      /GEMINI_TIMEOUT_MS must be a positive integer/i,
+    );
+    expect(() => new GeminiLlmClient({ model: 'gemini-3.8-flash', timeoutMs: -50 })).toThrow(
+      /GEMINI_TIMEOUT_MS must be a positive integer/i,
+    );
+    expect(() => new GeminiLlmClient({ model: 'gemini-3.8-flash', timeoutMs: 100.5 })).toThrow(
+      /GEMINI_TIMEOUT_MS must be a positive integer/i,
+    );
   });
 
   it('rejects empty prompts without calling Gemini API', async () => {

@@ -2,6 +2,8 @@ import { GoogleGenAI } from '@google/genai';
 import { AppError } from '../utils/errors.js';
 import type { GenerateContentApi, LlmClientConfig, LlmService } from './types.js';
 
+export const DEFAULT_GEMINI_TIMEOUT_MS = 60_000;
+
 function sanitizeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : 'Unknown Gemini API failure';
   return raw.replace(/key=[^&\s]+/gi, 'key=[REDACTED]').replace(/AIza[0-9A-Za-z_-]+/g, '[REDACTED]');
@@ -10,6 +12,7 @@ function sanitizeErrorMessage(error: unknown): string {
 export class GeminiLlmClient implements LlmService {
   private readonly apiKey?: string;
   private readonly model: string;
+  private readonly timeoutMs: number;
   private readonly injectedApi?: GenerateContentApi;
   private sdkClient?: GoogleGenAI;
 
@@ -19,8 +22,14 @@ export class GeminiLlmClient implements LlmService {
       throw new Error('GEMINI_MODEL must not be empty');
     }
 
+    const timeoutMs = config.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS;
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+      throw new Error('GEMINI_TIMEOUT_MS must be a positive integer');
+    }
+
     this.apiKey = config.apiKey;
     this.model = model;
+    this.timeoutMs = timeoutMs;
     this.injectedApi = injectedApi;
   }
 
@@ -50,14 +59,31 @@ export class GeminiLlmClient implements LlmService {
     }
 
     const api = this.getApi();
+    const controller = new AbortController();
+    let didTimeout = false;
+
+    const timeoutHandle = setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, this.timeoutMs);
 
     let response: { text?: string };
     try {
       response = await api.generateContent({
         model: this.model,
         contents: prompt,
+        config: {
+          abortSignal: controller.signal,
+        },
       });
     } catch (error) {
+      if (didTimeout) {
+        throw new AppError(
+          'Gemini generation timed out. Please try again.',
+          504,
+          'LLM_TIMEOUT',
+        );
+      }
       if (error instanceof AppError) {
         throw error;
       }
@@ -66,6 +92,8 @@ export class GeminiLlmClient implements LlmService {
         502,
         'LLM_ERROR',
       );
+    } finally {
+      clearTimeout(timeoutHandle);
     }
 
     if (

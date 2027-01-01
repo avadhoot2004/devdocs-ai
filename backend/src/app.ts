@@ -22,6 +22,7 @@ export type AppConfig = Pick<
   | 'NODE_ENV'
   | 'GEMINI_API_KEY'
   | 'GEMINI_MODEL'
+  | 'GEMINI_TIMEOUT_MS'
   | 'GEMINI_EMBEDDING_MODEL'
   | 'EMBEDDING_DIMENSIONS'
   | 'CHROMA_HOST'
@@ -78,6 +79,7 @@ export function createApp(
     new GeminiLlmClient({
       apiKey: config.GEMINI_API_KEY,
       model: config.GEMINI_MODEL ?? 'gemini-3.8-flash',
+      timeoutMs: config.GEMINI_TIMEOUT_MS,
     });
 
   const ragService =

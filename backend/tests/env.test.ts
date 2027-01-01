@@ -11,6 +11,7 @@ describe('parseEnv', () => {
       FRONTEND_URL: 'http://localhost:5173',
       GEMINI_API_KEY: undefined,
       GEMINI_MODEL: 'gemini-3.8-flash',
+      GEMINI_TIMEOUT_MS: 60000,
       GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
       EMBEDDING_DIMENSIONS: 768,
       CHROMA_HOST: 'localhost',
@@ -25,6 +26,7 @@ describe('parseEnv', () => {
       FRONTEND_URL: 'https://devdocs.example.com',
       GEMINI_API_KEY: 'test-key-value',
       GEMINI_MODEL: 'gemini-3.5-flash',
+      GEMINI_TIMEOUT_MS: '15000',
       GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
       EMBEDDING_DIMENSIONS: '1536',
       CHROMA_HOST: 'chromadb',
@@ -37,6 +39,7 @@ describe('parseEnv', () => {
       FRONTEND_URL: 'https://devdocs.example.com',
       GEMINI_API_KEY: 'test-key-value',
       GEMINI_MODEL: 'gemini-3.5-flash',
+      GEMINI_TIMEOUT_MS: 15000,
       GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
       EMBEDDING_DIMENSIONS: 1536,
       CHROMA_HOST: 'chromadb',
@@ -59,12 +62,21 @@ describe('parseEnv', () => {
     );
   });
 
-  it('throws meaningful errors for invalid EMBEDDING_DIMENSIONS or CHROMA_PORT', () => {
+  it('throws meaningful errors for invalid EMBEDDING_DIMENSIONS, CHROMA_PORT, or GEMINI_TIMEOUT_MS', () => {
     expect(() => parseEnv({ EMBEDDING_DIMENSIONS: '4096' })).toThrow(
       /Invalid environment configuration:.*EMBEDDING_DIMENSIONS/,
     );
     expect(() => parseEnv({ CHROMA_PORT: '0' })).toThrow(
       /Invalid environment configuration:.*CHROMA_PORT/,
+    );
+    expect(() => parseEnv({ GEMINI_TIMEOUT_MS: '0' })).toThrow(
+      /Invalid environment configuration:.*GEMINI_TIMEOUT_MS/,
+    );
+    expect(() => parseEnv({ GEMINI_TIMEOUT_MS: '-100' })).toThrow(
+      /Invalid environment configuration:.*GEMINI_TIMEOUT_MS/,
+    );
+    expect(() => parseEnv({ GEMINI_TIMEOUT_MS: '12.5' })).toThrow(
+      /Invalid environment configuration:.*GEMINI_TIMEOUT_MS/,
     );
   });
 });

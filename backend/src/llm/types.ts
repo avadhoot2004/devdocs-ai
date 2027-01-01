@@ -1,6 +1,7 @@
 export interface LlmClientConfig {
   apiKey?: string;
   model: string;
+  timeoutMs?: number;
 }
 
 export interface LlmService {
@@ -15,6 +16,9 @@ export interface GenerateContentApi {
   generateContent(params: {
     model: string;
     contents: string;
+    config?: {
+      abortSignal?: AbortSignal;
+    };
   }): Promise<{
     text?: string;
   }>;
