@@ -102,6 +102,18 @@ const services = {
       }
       return [SAMPLE_CHUNK];
     },
+    async listDocuments() {
+      if (mode === 'errors') {
+        throw new AppError('Failed to list stored documents from ChromaDB', 502, 'VECTOR_STORE_ERROR');
+      }
+      return [
+        {
+          documentId: SAMPLE_CHUNK.documentId,
+          filename: SAMPLE_CHUNK.filename,
+          chunkCount: 1,
+        },
+      ];
+    },
     async searchSimilar() {
       return [];
     },

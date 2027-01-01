@@ -56,6 +56,16 @@ const handleUploadMiddleware: RequestHandler = (req, res, next) => {
 export function createDocumentRouter(deps: IngestionPipelineDependencies): Router {
   const router = Router();
 
+  router.get('/', async (_req, res) => {
+    const documents = await deps.vectorRepository.listDocuments();
+
+    res.status(200).json({
+      status: 'ok',
+      count: documents.length,
+      documents,
+    });
+  });
+
   router.post('/upload', handleUploadMiddleware, async (req, res) => {
     const uploadedFiles = req.files;
 

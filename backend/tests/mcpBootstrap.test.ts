@@ -26,6 +26,7 @@ function createMockMcpDeps(): McpServerDependencies {
       healthCheck: vi.fn(),
       addChunks: vi.fn(),
       getChunksByDocumentId: vi.fn(),
+      listDocuments: vi.fn(),
       searchSimilar: vi.fn(),
       deleteByDocumentId: vi.fn(),
       countChunks: vi.fn(),
@@ -80,6 +81,7 @@ describe('createMcpServer', () => {
       expect(toolsResult.tools.map((tool) => tool.name).sort()).toEqual([
         'ask_documents',
         'get_document_chunks',
+        'list_documents',
         'search_documents',
       ]);
     } finally {
@@ -125,6 +127,7 @@ describe('createMcpServer', () => {
       expect(toolsResult.tools.map((tool) => tool.name).sort()).toEqual([
         'ask_documents',
         'get_document_chunks',
+        'list_documents',
         'search_documents',
       ]);
     } finally {

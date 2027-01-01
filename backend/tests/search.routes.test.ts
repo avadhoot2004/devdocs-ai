@@ -56,6 +56,7 @@ describe('POST /api/search', () => {
       healthCheck: vi.fn(),
       addChunks: vi.fn(),
       getChunksByDocumentId: vi.fn(),
+      listDocuments: vi.fn(async () => []),
       searchSimilar: vi.fn(async () => [match]),
       deleteByDocumentId: vi.fn(),
       countChunks: vi.fn(),

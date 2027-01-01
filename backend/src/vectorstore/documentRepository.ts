@@ -4,6 +4,7 @@ import type {
   ChunkVectorInput,
   SimilarChunkRecord,
   StoredChunkRecord,
+  StoredDocumentSummary,
   VectorRepository,
 } from './types.js';
 
@@ -153,6 +154,66 @@ export class ChromaDocumentRepository implements VectorRepository {
 
     records.sort((a, b) => a.chunkIndex - b.chunkIndex);
     return records;
+  }
+
+  async listDocuments(): Promise<StoredDocumentSummary[]> {
+    const collection = await this.connection.getCollection();
+
+    let result;
+    try {
+      result = await collection.get({
+        include: ['metadatas'],
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Unknown ChromaDB read error';
+      throw new AppError(
+        `Failed to list stored documents from ChromaDB: ${detail}`,
+        502,
+        'VECTOR_STORE_ERROR',
+      );
+    }
+
+    const metadatas = Array.isArray(result.metadatas) ? result.metadatas : [];
+    const byDocumentId = new Map<string, StoredDocumentSummary>();
+
+    for (const metadata of metadatas) {
+      if (!metadata || typeof metadata !== 'object') {
+        continue;
+      }
+
+      const rawId = metadata.documentId;
+      if (typeof rawId !== 'string' || rawId.trim().length === 0) {
+        continue;
+      }
+
+      const documentId = rawId.trim();
+      const rawFilename = metadata.filename;
+      const filename =
+        typeof rawFilename === 'string' && rawFilename.trim().length > 0
+          ? rawFilename.trim()
+          : '';
+
+      const existing = byDocumentId.get(documentId);
+      if (existing) {
+        existing.chunkCount += 1;
+        if (existing.filename === 'unknown' && filename.length > 0) {
+          existing.filename = filename;
+        }
+      } else {
+        byDocumentId.set(documentId, {
+          documentId,
+          filename: filename.length > 0 ? filename : 'unknown',
+          chunkCount: 1,
+        });
+      }
+    }
+
+    const documents = Array.from(byDocumentId.values());
+    documents.sort((a, b) => {
+      const byName = a.filename.localeCompare(b.filename);
+      return byName !== 0 ? byName : a.documentId.localeCompare(b.documentId);
+    });
+    return documents;
   }
 
   async searchSimilar(queryEmbedding: number[], topK: number): Promise<SimilarChunkRecord[]> {

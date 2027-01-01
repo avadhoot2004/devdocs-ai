@@ -78,12 +78,13 @@ describe('MCP Client Integration (production dist/mcp/server.js over stdio)', ()
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'ask_documents',
       'get_document_chunks',
+      'list_documents',
       'search_documents',
     ]);
 
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
 
-    for (const name of ['search_documents', 'ask_documents', 'get_document_chunks']) {
+    for (const name of ['list_documents', 'search_documents', 'ask_documents', 'get_document_chunks']) {
       const tool = byName.get(name);
       expect(tool?.description?.trim().length).toBeGreaterThan(10);
       expect(tool?.inputSchema).toMatchObject({ type: 'object' });
@@ -132,6 +133,23 @@ describe('MCP Client Integration (production dist/mcp/server.js over stdio)', ()
 });
 
 describe('MCP Client Integration (deterministic mocked services over stdio)', () => {
+  it('invokes list_documents over stdio and returns persisted summaries', async () => {
+    const connected = await openFixtureClient();
+
+    const listResult = await connected.callTool('list_documents', {});
+    expect(listResult.isError).toBeFalsy();
+    expect(listResult.structuredContent).toEqual({
+      count: 1,
+      documents: [
+        {
+          documentId: 'doc-1',
+          filename: 'geminiClient.ts',
+          chunkCount: 1,
+        },
+      ],
+    });
+  });
+
   it('invokes search_documents and returns structured matches and empty results', async () => {
     const connected = await openFixtureClient();
 

@@ -19,6 +19,7 @@ interface TestHarness {
       healthCheck: ReturnType<typeof vi.fn>;
       addChunks: ReturnType<typeof vi.fn>;
       getChunksByDocumentId: ReturnType<typeof vi.fn>;
+      listDocuments: ReturnType<typeof vi.fn>;
       searchSimilar: ReturnType<typeof vi.fn>;
       deleteByDocumentId: ReturnType<typeof vi.fn>;
       countChunks: ReturnType<typeof vi.fn>;
@@ -51,6 +52,7 @@ async function setupHarness(): Promise<TestHarness> {
       healthCheck: vi.fn(),
       addChunks: vi.fn(),
       getChunksByDocumentId: vi.fn(),
+      listDocuments: vi.fn(),
       searchSimilar: vi.fn(),
       deleteByDocumentId: vi.fn(),
       countChunks: vi.fn(),
@@ -82,9 +84,12 @@ describe('MCP tool discovery and Zod v4 schemas', () => {
     const { client } = await setupHarness();
     const { tools } = await client.listTools();
 
-    expect(tools).toHaveLength(3);
+    expect(tools).toHaveLength(4);
 
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    expect(byName.get('list_documents')?.inputSchema).toMatchObject({
+      type: 'object',
+    });
     expect(byName.get('search_documents')?.inputSchema).toMatchObject({
       type: 'object',
       required: ['query'],
@@ -435,6 +440,41 @@ describe('get_document_chunks tool', () => {
       '[INTERNAL_ERROR] An unexpected internal error occurred while executing the tool.',
     );
     expect(getFirstText(unexpectedError)).not.toContain('AIzaSyFakeKey123456');
+  });
+});
+
+describe('list_documents tool', () => {
+  it('returns stored document summaries and handles empty collections', async () => {
+    const { client, deps } = await setupHarness();
+    deps.vectorRepository.listDocuments.mockResolvedValueOnce([
+      { documentId: 'doc-1', filename: 'errors.ts', chunkCount: 2 },
+    ]);
+
+    const result = await client.callTool({ name: 'list_documents', arguments: {} });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({
+      count: 1,
+      documents: [{ documentId: 'doc-1', filename: 'errors.ts', chunkCount: 2 }],
+    });
+
+    deps.vectorRepository.listDocuments.mockResolvedValueOnce([]);
+    const emptyResult = await client.callTool({ name: 'list_documents', arguments: {} });
+    expect(emptyResult.isError).toBeFalsy();
+    expect(emptyResult.structuredContent).toEqual({
+      count: 0,
+      documents: [],
+    });
+  });
+
+  it('maps ChromaDB errors cleanly', async () => {
+    const { client, deps } = await setupHarness();
+    deps.vectorRepository.listDocuments.mockRejectedValueOnce(
+      new AppError('Failed to list stored documents from ChromaDB', 502, 'VECTOR_STORE_ERROR'),
+    );
+
+    const result = await client.callTool({ name: 'list_documents', arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(getFirstText(result)).toContain('[VECTOR_STORE_ERROR]');
   });
 });
 

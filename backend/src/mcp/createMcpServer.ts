@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import type { CoreServices } from '../services/createServices.js';
 import { registerAskDocumentsTool } from './tools/askDocuments.js';
 import { registerGetDocumentChunksTool } from './tools/getDocumentChunks.js';
+import { registerListDocumentsTool } from './tools/listDocuments.js';
 import { registerSearchDocumentsTool } from './tools/searchDocuments.js';
 
 export const MCP_SERVER_NAME = 'devdocs-ai';
@@ -37,6 +38,7 @@ export function createMcpServer(
     },
   );
 
+  registerListDocumentsTool(server, deps.vectorRepository);
   registerSearchDocumentsTool(server, deps.retrievalService);
   registerAskDocumentsTool(server, deps.ragService);
   registerGetDocumentChunksTool(server, deps.vectorRepository);

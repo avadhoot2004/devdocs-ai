@@ -37,6 +37,22 @@ function createTestDeps() {
         .filter((r) => r.documentId === documentId)
         .sort((a, b) => a.chunkIndex - b.chunkIndex),
     ),
+    listDocuments: vi.fn(async () => {
+      const map = new Map<string, { documentId: string; filename: string; chunkCount: number }>();
+      for (const r of records.values()) {
+        const existing = map.get(r.documentId);
+        if (existing) {
+          existing.chunkCount += 1;
+        } else {
+          map.set(r.documentId, {
+            documentId: r.documentId,
+            filename: r.filename,
+            chunkCount: 1,
+          });
+        }
+      }
+      return Array.from(map.values());
+    }),
     searchSimilar: vi.fn(async () => []),
     deleteByDocumentId: vi.fn(async (documentId: string) => {
       for (const [id, r] of Array.from(records.entries())) {
@@ -71,6 +87,20 @@ describe('POST /api/documents/upload (Phase 3 pipeline)', () => {
     expect(response.status).toBe(201);
     expect(response.body.status).toBe('ok');
     expect(response.body.count).toBe(1);
+
+    const listResp = await request(app).get('/api/documents');
+    expect(listResp.status).toBe(200);
+    expect(listResp.body).toEqual({
+      status: 'ok',
+      count: 1,
+      documents: [
+        {
+          documentId: response.body.documents[0].documentId,
+          filename: 'greet.ts',
+          chunkCount: 1,
+        },
+      ],
+    });
 
     const doc = response.body.documents[0];
     expect(doc.documentId).toBeTruthy();

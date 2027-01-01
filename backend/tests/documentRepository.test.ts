@@ -204,6 +204,105 @@ describe('ChromaDocumentRepository', () => {
     expect(await repo.healthCheck()).toBe(false);
   });
 
+  describe('listDocuments', () => {
+    it('returns an empty array for an empty collection', async () => {
+      const { client } = createFakeChroma();
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, client),
+      );
+
+      expect(await repo.listDocuments()).toEqual([]);
+    });
+
+    it('aggregates multiple chunks per document without duplicates and without requesting documents content', async () => {
+      const getMock = vi.fn().mockResolvedValue({
+        ids: ['d1:0', 'd2:0', 'd1:1', 'd1:2'],
+        documents: [],
+        metadatas: [
+          { documentId: 'doc-1', filename: 'server.ts', chunkIndex: 0, startLine: 1, endLine: 10 },
+          { documentId: 'doc-2', filename: 'README.md', chunkIndex: 0, startLine: 1, endLine: 5 },
+          { documentId: 'doc-1', filename: 'server.ts', chunkIndex: 1, startLine: 9, endLine: 20 },
+          { documentId: 'doc-1', filename: 'server.ts', chunkIndex: 2, startLine: 19, endLine: 30 },
+        ],
+      });
+
+      const fakeClient = {
+        heartbeat: vi.fn(async () => Date.now()),
+        getOrCreateCollection: vi.fn(async () => ({
+          add: vi.fn(),
+          get: getMock,
+          query: vi.fn(),
+          delete: vi.fn(),
+          count: vi.fn(async () => 4),
+        })),
+      };
+
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, fakeClient),
+      );
+
+      const docs = await repo.listDocuments();
+
+      expect(getMock).toHaveBeenCalledWith({ include: ['metadatas'] });
+      expect(docs).toEqual([
+        { documentId: 'doc-2', filename: 'README.md', chunkCount: 1 },
+        { documentId: 'doc-1', filename: 'server.ts', chunkCount: 3 },
+      ]);
+    });
+
+    it('skips missing or malformed metadata records and falls back filename safely', async () => {
+      const fakeClient = {
+        heartbeat: vi.fn(async () => Date.now()),
+        getOrCreateCollection: vi.fn(async () => ({
+          add: vi.fn(),
+          get: vi.fn().mockResolvedValue({
+            ids: ['bad1', 'bad2', 'ok1', 'ok2'],
+            documents: [],
+            metadatas: [
+              null,
+              { documentId: '', filename: 'empty-id.ts' },
+              { documentId: 'doc-x', filename: '' },
+              { documentId: 'doc-x', filename: 'recovered.ts' },
+            ],
+          }),
+          query: vi.fn(),
+          delete: vi.fn(),
+          count: vi.fn(async () => 4),
+        })),
+      };
+
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, fakeClient),
+      );
+
+      expect(await repo.listDocuments()).toEqual([
+        { documentId: 'doc-x', filename: 'recovered.ts', chunkCount: 2 },
+      ]);
+    });
+
+    it('wraps ChromaDB read failures in VECTOR_STORE_ERROR', async () => {
+      const fakeClient = {
+        heartbeat: vi.fn(async () => Date.now()),
+        getOrCreateCollection: vi.fn(async () => ({
+          add: vi.fn(),
+          get: vi.fn().mockRejectedValue(new Error('disk error')),
+          query: vi.fn(),
+          delete: vi.fn(),
+          count: vi.fn(async () => 0),
+        })),
+      };
+
+      const repo = new ChromaDocumentRepository(
+        new ChromaConnectionManager({ host: 'localhost', port: 8000 }, fakeClient),
+      );
+
+      await expect(repo.listDocuments()).rejects.toMatchObject({
+        statusCode: 502,
+        code: 'VECTOR_STORE_ERROR',
+      });
+    });
+  });
+
   describe('searchSimilar', () => {
     it('forwards query embedding, maps all metadata, converts cosine distance to similarity, and orders descending', async () => {
       const { client, collection } = createFakeChroma();
