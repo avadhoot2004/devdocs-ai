@@ -3,13 +3,27 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.tsx';
 
 function mockHealthyFetch() {
-  return vi.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    json: async () => ({
-      status: 'ok',
-      message: 'DevDocs AI backend is running',
-    }),
+  return vi.fn().mockImplementation(async (url: string) => {
+    if (String(url).includes('/api/documents')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'ok',
+          count: 0,
+          documents: [],
+        }),
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        message: 'DevDocs AI backend is running',
+      }),
+    };
   });
 }
 
@@ -64,9 +78,15 @@ describe('App shell and navigation', () => {
       'page',
     );
     expect(screen.getByRole('heading', { name: 'Documents' })).toBeInTheDocument();
-    expect(screen.getByText(/Upload and manage your project documentation\./)).toBeInTheDocument();
+    expect(
+      screen.getByText('Upload and manage your project documentation stored in ChromaDB.'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('No documents indexed yet')).toBeInTheDocument();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const healthCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/api/health'),
+    );
+    expect(healthCalls).toHaveLength(1);
   });
 
   it('shows Disconnected status gracefully and allows retrying backend health check', async () => {
