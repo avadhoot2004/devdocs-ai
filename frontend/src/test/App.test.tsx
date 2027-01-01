@@ -146,7 +146,7 @@ describe('App shell and navigation', () => {
     await screen.findByText('Connected');
 
     // Submit a chat message
-    fireEvent.change(screen.getByLabelText('Ask a question'), {
+    fireEvent.change(screen.getByLabelText('Ask a question about your uploaded documents'), {
       target: { value: 'How does auth work?' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -155,7 +155,7 @@ describe('App shell and navigation', () => {
 
     // Switch to Semantic Search and execute a search
     fireEvent.click(screen.getByRole('button', { name: 'Semantic Search' }));
-    fireEvent.change(screen.getByLabelText('Search query'), {
+    fireEvent.change(screen.getByLabelText('Search indexed documents'), {
       target: { value: 'bearer token' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
