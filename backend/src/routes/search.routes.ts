@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import {
   MAX_TOP_K,
   MIN_TOP_K,

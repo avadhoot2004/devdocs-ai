@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { z } from 'zod';
+import { z } from 'zod/v3';
 import { MAX_TOP_K, MIN_TOP_K, type RetrievalOptions } from '../retrieval/types.js';
 import type { RagService } from '../services/rag.service.js';
 import { AppError } from '../utils/errors.js';
