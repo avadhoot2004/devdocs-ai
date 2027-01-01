@@ -9,6 +9,7 @@ import type {
 
 const DEFAULT_BATCH_SIZE = 32;
 const MAX_MODEL_DIMENSIONS = 3072;
+export const DEFAULT_EMBEDDING_TIMEOUT_MS = 60_000;
 
 /**
  * gemini-embedding-001 vectors below 3,072 dimensions are truncated via MRL
@@ -36,6 +37,7 @@ export class GeminiEmbeddingClient implements EmbeddingService {
   private readonly model: string;
   private readonly dimensions: number;
   private readonly batchSize: number;
+  private readonly timeoutMs: number;
   private readonly apiKey?: string;
   private readonly injectedApi?: EmbedContentApi;
   private sdkClient?: GoogleGenAI;
@@ -50,10 +52,16 @@ export class GeminiEmbeddingClient implements EmbeddingService {
       throw new Error('batchSize must be a positive integer');
     }
 
+    const timeoutMs = config.timeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS;
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+      throw new Error('GEMINI_TIMEOUT_MS must be a positive integer');
+    }
+
     this.apiKey = config.apiKey;
     this.model = config.model;
     this.dimensions = config.dimensions;
     this.batchSize = batchSize;
+    this.timeoutMs = timeoutMs;
     this.injectedApi = injectedApi;
   }
 
@@ -102,6 +110,13 @@ export class GeminiEmbeddingClient implements EmbeddingService {
 
   private async embedBatch(texts: string[], taskType: EmbeddingTaskType): Promise<number[][]> {
     const api = this.getApi();
+    const controller = new AbortController();
+    let didTimeout = false;
+
+    const timeoutHandle = setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, this.timeoutMs);
 
     let response: { embeddings?: Array<{ values?: number[] }> };
     try {
@@ -111,9 +126,17 @@ export class GeminiEmbeddingClient implements EmbeddingService {
         config: {
           taskType,
           outputDimensionality: this.dimensions,
+          abortSignal: controller.signal,
         },
       });
     } catch (error) {
+      if (didTimeout) {
+        throw new AppError(
+          'Gemini embedding request timed out. Please try again.',
+          504,
+          'EMBEDDING_TIMEOUT',
+        );
+      }
       if (error instanceof AppError) {
         throw error;
       }
@@ -122,6 +145,8 @@ export class GeminiEmbeddingClient implements EmbeddingService {
         502,
         'EMBEDDING_ERROR',
       );
+    } finally {
+      clearTimeout(timeoutHandle);
     }
 
     const embeddings = response.embeddings;

@@ -36,6 +36,7 @@ describe('GeminiEmbeddingClient', () => {
       config: {
         taskType: 'RETRIEVAL_DOCUMENT',
         outputDimensionality: 768,
+        abortSignal: expect.any(AbortSignal),
       },
     });
     expect(vectors).toHaveLength(2);
@@ -74,14 +75,22 @@ describe('GeminiEmbeddingClient', () => {
     await client.embedQuery('how does auth work?');
     expect(embedContent).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        config: { taskType: 'RETRIEVAL_QUERY', outputDimensionality: 4 },
+        config: expect.objectContaining({
+          taskType: 'RETRIEVAL_QUERY',
+          outputDimensionality: 4,
+          abortSignal: expect.any(AbortSignal),
+        }),
       }),
     );
 
     await client.embedQuery('find chunkText function', 'CODE_RETRIEVAL_QUERY');
     expect(embedContent).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        config: { taskType: 'CODE_RETRIEVAL_QUERY', outputDimensionality: 4 },
+        config: expect.objectContaining({
+          taskType: 'CODE_RETRIEVAL_QUERY',
+          outputDimensionality: 4,
+          abortSignal: expect.any(AbortSignal),
+        }),
       }),
     );
   });
@@ -132,5 +141,72 @@ describe('GeminiEmbeddingClient', () => {
     });
 
     await expect(client.embedDocuments(['hello'])).rejects.toThrow(/GEMINI_API_KEY is not configured/i);
+  });
+
+  it('rejects non-positive or non-integer timeoutMs values', () => {
+    expect(
+      () => new GeminiEmbeddingClient({ model: 'gemini-embedding-001', dimensions: 4, timeoutMs: 0 }),
+    ).toThrow(/GEMINI_TIMEOUT_MS must be a positive integer/i);
+    expect(
+      () => new GeminiEmbeddingClient({ model: 'gemini-embedding-001', dimensions: 4, timeoutMs: 1.5 }),
+    ).toThrow(/GEMINI_TIMEOUT_MS must be a positive integer/i);
+  });
+
+  it('aborts stalled requests and throws 504 EMBEDDING_TIMEOUT', async () => {
+    vi.useFakeTimers();
+    try {
+      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+      let capturedSignal: AbortSignal | undefined;
+
+      const embedContent = vi
+        .fn<EmbedContentApi['embedContent']>()
+        .mockImplementation(({ config }) => {
+          capturedSignal = config.abortSignal;
+          return new Promise((_resolve, reject) => {
+            config.abortSignal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+          });
+        });
+
+      const client = new GeminiEmbeddingClient(
+        { model: 'gemini-embedding-001', dimensions: 4, timeoutMs: 500 },
+        { embedContent },
+      );
+
+      const pending = client.embedQuery('stalled query');
+      const assertion = expect(pending).rejects.toMatchObject({
+        statusCode: 504,
+        code: 'EMBEDDING_TIMEOUT',
+      });
+
+      await vi.advanceTimersByTimeAsync(500);
+      await assertion;
+
+      expect(capturedSignal?.aborted).toBe(true);
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the timeout timer when an embedding request succeeds', async () => {
+    vi.useFakeTimers();
+    try {
+      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+      const embedContent = vi.fn<EmbedContentApi['embedContent']>().mockResolvedValue({
+        embeddings: [{ values: makeVector(4, 1) }],
+      });
+
+      const client = new GeminiEmbeddingClient(
+        { model: 'gemini-embedding-001', dimensions: 4, timeoutMs: 5000 },
+        { embedContent },
+      );
+
+      await client.embedQuery('quick query');
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

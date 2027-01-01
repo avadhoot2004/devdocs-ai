@@ -42,6 +42,7 @@ export function createCoreServices(
       apiKey: config.GEMINI_API_KEY,
       model: config.GEMINI_EMBEDDING_MODEL ?? 'gemini-embedding-001',
       dimensions: config.EMBEDDING_DIMENSIONS ?? 768,
+      timeoutMs: config.GEMINI_TIMEOUT_MS,
     });
 
   const vectorRepository =

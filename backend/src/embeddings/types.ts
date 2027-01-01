@@ -8,6 +8,7 @@ export interface EmbeddingClientConfig {
   model: string;
   dimensions: number;
   batchSize?: number;
+  timeoutMs?: number;
 }
 
 export interface EmbeddingService {
@@ -27,6 +28,7 @@ export interface EmbedContentApi {
     config: {
       taskType: EmbeddingTaskType;
       outputDimensionality: number;
+      abortSignal?: AbortSignal;
     };
   }): Promise<{
     embeddings?: Array<{ values?: number[] }>;
