@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { ConnectionState } from '../types/health.ts';
 
 export type NavSection = 'chat' | 'search' | 'documents';
@@ -75,7 +76,7 @@ interface SidebarProps {
   healthState: ConnectionState;
   onRetryHealth: () => void;
   isOpen: boolean;
-  onClose: () => void;
+  onClose: (restoreFocus?: boolean) => void;
 }
 
 export function Sidebar({
@@ -86,20 +87,42 @@ export function Sidebar({
   isOpen,
   onClose,
 }: SidebarProps) {
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    closeButtonRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose(true);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   return (
     <>
       {isOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-950/70 md:hidden"
-          onClick={onClose}
+          onClick={() => onClose(true)}
           aria-hidden="true"
         />
       )}
 
       <aside
+        id="workspace-sidebar"
         aria-label="Workspace sidebar"
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-900 transition-transform duration-150 md:static md:translate-x-0 ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-900 transition-transform duration-150 md:visible md:static md:translate-x-0 ${
+          isOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'
         }`}
       >
         <div className="flex items-start justify-between gap-2 border-b border-slate-800 px-5 py-5">
@@ -108,10 +131,11 @@ export function Sidebar({
             <p className="mt-0.5 text-xs text-slate-400">RAG-Powered Developer Assistant</p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
-            onClick={onClose}
+            onClick={() => onClose(true)}
             aria-label="Close navigation menu"
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 md:hidden"
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 md:hidden"
           >
             <svg
               className="h-4 w-4"
@@ -139,7 +163,7 @@ export function Sidebar({
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => {
                   onSelectSection(item.id);
-                  onClose();
+                  onClose(false);
                 }}
                 className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                   isActive
